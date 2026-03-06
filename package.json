@@ -11,20 +11,17 @@
     "build": "tsc -p tsconfig.json",
     "clean": "rm -rf dist",
     "lint": "eslint \"src/**/*.ts\"",
-    "test": "npm run build"
+    "prepare": "npm run build"
   },
   "keywords": [
+    "typescript",
+    "api",
     "rate-limit",
     "middleware",
-    "observability",
-    "api",
-    "typescript"
+    "observability"
   ],
   "author": "",
   "license": "MIT",
-  "engines": {
-    "node": ">=18"
-  },
   "devDependencies": {
     "@types/node": "^20.14.10",
     "@typescript-eslint/eslint-plugin": "^7.16.1",
