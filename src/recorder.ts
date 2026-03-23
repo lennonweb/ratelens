@@ -1,71 +1,107 @@
 export type RateLimitDecision = 'allowed' | 'blocked';
 
-export interface RateLimitWindow {
+export interface RequestMetadata {
+  endpoint: string;
+  method?: string;
+  key?: string;
+  timestamp?: number;
   limit?: number;
   remaining?: number;
-  resetAt?: string;
-  retryAfterMs?: number;
+  reset?: number;
+  decision: RateLimitDecision;
+  reason?: string;
+  statusCode?: number;
 }
 
-export interface RateLimitEvent {
+export interface RecordedRequest {
   endpoint: string;
   method: string;
+  key?: string;
+  timestamp: number;
+  limit?: number;
+  remaining?: number;
+  reset?: number;
   decision: RateLimitDecision;
-  timestamp: string;
+  reason?: string;
   statusCode?: number;
-  durationMs?: number;
-  identifier?: string;
-  source?: string;
-  window?: RateLimitWindow;
-  metadata?: Record<string, string | number | boolean | null>;
 }
 
-export interface RateLimitRecorder {
-  record(event: RateLimitEvent): void;
-  list(): RateLimitEvent[];
-  clear(): void;
-  size(): number;
+export interface RecorderOptions {
+  maxEntries?: number;
 }
 
-export interface InMemoryRateLimitRecorderOptions {
-  maxEvents?: number;
+export interface RateLimitSnapshot {
+  limit?: number;
+  remaining?: number;
+  reset?: number;
 }
 
-export class InMemoryRateLimitRecorder implements RateLimitRecorder {
-  private readonly maxEvents: number;
+export function normalizeMethod(method?: string): string {
+  return (method || 'GET').toUpperCase();
+}
 
-  private readonly events: RateLimitEvent[] = [];
+export function normalizeTimestamp(timestamp?: number): number {
+  return typeof timestamp === 'number' ? timestamp : Date.now();
+}
 
-  constructor(options: InMemoryRateLimitRecorderOptions = {}) {
-    this.maxEvents = Math.max(1, options.maxEvents ?? 1000);
+export function normalizeRateLimitValue(value?: number): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+export function normalizeRateLimitSnapshot(snapshot: RateLimitSnapshot = {}): RateLimitSnapshot {
+  return {
+    limit: normalizeRateLimitValue(snapshot.limit),
+    remaining: normalizeRateLimitValue(snapshot.remaining),
+    reset: normalizeRateLimitValue(snapshot.reset)
+  };
+}
+
+export function normalizeRequest(metadata: RequestMetadata): RecordedRequest {
+  const snapshot = normalizeRateLimitSnapshot({
+    limit: metadata.limit,
+    remaining: metadata.remaining,
+    reset: metadata.reset
+  });
+
+  return {
+    endpoint: metadata.endpoint,
+    method: normalizeMethod(metadata.method),
+    key: metadata.key,
+    timestamp: normalizeTimestamp(metadata.timestamp),
+    limit: snapshot.limit,
+    remaining: snapshot.remaining,
+    reset: snapshot.reset,
+    decision: metadata.decision,
+    reason: metadata.reason,
+    statusCode: metadata.statusCode
+  };
+}
+
+export class RateLimitRecorder {
+  private readonly entries: RecordedRequest[] = [];
+  private readonly maxEntries: number;
+
+  constructor(options: RecorderOptions = {}) {
+    this.maxEntries = options.maxEntries ?? 1000;
   }
 
-  record(event: RateLimitEvent): void {
-    this.events.push({
-      ...event,
-      timestamp: event.timestamp ?? new Date().toISOString(),
-      metadata: event.metadata ? { ...event.metadata } : undefined,
-      window: event.window ? { ...event.window } : undefined
-    });
+  record(metadata: RequestMetadata): RecordedRequest {
+    const entry = normalizeRequest(metadata);
 
-    if (this.events.length > this.maxEvents) {
-      this.events.splice(0, this.events.length - this.maxEvents);
+    this.entries.push(entry);
+
+    if (this.entries.length > this.maxEntries) {
+      this.entries.splice(0, this.entries.length - this.maxEntries);
     }
+
+    return entry;
   }
 
-  list(): RateLimitEvent[] {
-    return this.events.map((event) => ({
-      ...event,
-      metadata: event.metadata ? { ...event.metadata } : undefined,
-      window: event.window ? { ...event.window } : undefined
-    }));
+  getEntries(): RecordedRequest[] {
+    return [...this.entries];
   }
 
   clear(): void {
-    this.events.length = 0;
-  }
-
-  size(): number {
-    return this.events.length;
+    this.entries.length = 0;
   }
 }
