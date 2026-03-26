@@ -1,107 +1,81 @@
 export type RateLimitDecision = 'allowed' | 'blocked';
 
-export interface RequestMetadata {
-  endpoint: string;
-  method?: string;
-  key?: string;
-  timestamp?: number;
-  limit?: number;
-  remaining?: number;
-  reset?: number;
-  decision: RateLimitDecision;
-  reason?: string;
-  statusCode?: number;
-}
-
-export interface RecordedRequest {
+export interface RequestRecord {
   endpoint: string;
   method: string;
-  key?: string;
   timestamp: number;
+  decision: RateLimitDecision;
   limit?: number;
   remaining?: number;
-  reset?: number;
-  decision: RateLimitDecision;
-  reason?: string;
-  statusCode?: number;
+  resetAt?: number;
+  requestId?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface RecordInput extends Omit<RequestRecord, 'timestamp'> {
+  timestamp?: number | Date;
 }
 
 export interface RecorderOptions {
-  maxEntries?: number;
+  maxRecords?: number;
 }
 
-export interface RateLimitSnapshot {
-  limit?: number;
-  remaining?: number;
-  reset?: number;
-}
-
-export function normalizeMethod(method?: string): string {
-  return (method || 'GET').toUpperCase();
-}
-
-export function normalizeTimestamp(timestamp?: number): number {
-  return typeof timestamp === 'number' ? timestamp : Date.now();
-}
-
-export function normalizeRateLimitValue(value?: number): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
-export function normalizeRateLimitSnapshot(snapshot: RateLimitSnapshot = {}): RateLimitSnapshot {
-  return {
-    limit: normalizeRateLimitValue(snapshot.limit),
-    remaining: normalizeRateLimitValue(snapshot.remaining),
-    reset: normalizeRateLimitValue(snapshot.reset)
-  };
-}
-
-export function normalizeRequest(metadata: RequestMetadata): RecordedRequest {
-  const snapshot = normalizeRateLimitSnapshot({
-    limit: metadata.limit,
-    remaining: metadata.remaining,
-    reset: metadata.reset
-  });
-
-  return {
-    endpoint: metadata.endpoint,
-    method: normalizeMethod(metadata.method),
-    key: metadata.key,
-    timestamp: normalizeTimestamp(metadata.timestamp),
-    limit: snapshot.limit,
-    remaining: snapshot.remaining,
-    reset: snapshot.reset,
-    decision: metadata.decision,
-    reason: metadata.reason,
-    statusCode: metadata.statusCode
-  };
-}
+const DEFAULT_MAX_RECORDS = 1000;
 
 export class RateLimitRecorder {
-  private readonly entries: RecordedRequest[] = [];
-  private readonly maxEntries: number;
+  private readonly maxRecords: number;
+  private records: RequestRecord[] = [];
 
   constructor(options: RecorderOptions = {}) {
-    this.maxEntries = options.maxEntries ?? 1000;
+    this.maxRecords = options.maxRecords ?? DEFAULT_MAX_RECORDS;
   }
 
-  record(metadata: RequestMetadata): RecordedRequest {
-    const entry = normalizeRequest(metadata);
+  record(input: RecordInput): RequestRecord {
+    const timestamp = normalizeTimestamp(input.timestamp);
 
-    this.entries.push(entry);
+    const record: RequestRecord = {
+      endpoint: input.endpoint,
+      method: input.method.toUpperCase(),
+      timestamp,
+      decision: input.decision,
+      limit: input.limit,
+      remaining: input.remaining,
+      resetAt: input.resetAt,
+      requestId: input.requestId,
+      metadata: input.metadata
+    };
 
-    if (this.entries.length > this.maxEntries) {
-      this.entries.splice(0, this.entries.length - this.maxEntries);
+    this.records.push(record);
+
+    if (this.records.length > this.maxRecords) {
+      this.records = this.records.slice(this.records.length - this.maxRecords);
     }
 
-    return entry;
+    return record;
   }
 
-  getEntries(): RecordedRequest[] {
-    return [...this.entries];
+  getRecords(): RequestRecord[] {
+    return [...this.records];
+  }
+
+  getRecordsForEndpoint(endpoint: string): RequestRecord[] {
+    return this.records.filter((record) => record.endpoint === endpoint);
   }
 
   clear(): void {
-    this.entries.length = 0;
+    this.records = [];
   }
+}
+
+function normalizeTimestamp(value?: number | Date): number {
+  if (value instanceof Date) {
+    const dateValue = value.getTime();
+    return Number.isFinite(dateValue) && dateValue >= 0 ? dateValue : Date.now();
+  }
+
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? value : Date.now();
+  }
+
+  return Date.now();
 }

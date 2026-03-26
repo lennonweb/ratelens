@@ -1,58 +1,76 @@
-import { RecordedRequest } from './recorder';
+import { RequestRecord } from './recorder';
 
 export interface EndpointSummary {
   endpoint: string;
   totalRequests: number;
   allowedRequests: number;
   blockedRequests: number;
-  latestLimit?: number;
-  latestRemaining?: number;
-  latestReset?: number;
-  burstCount: number;
+  blockRate: number;
+  burstPeak: number;
+  firstSeenAt?: number;
+  lastSeenAt?: number;
+  windowMs?: number;
 }
 
-export function summarizeByEndpoint(entries: RecordedRequest[]): EndpointSummary[] {
-  const byEndpoint = new Map<string, EndpointSummary>();
+export function summarizeByEndpoint(records: RequestRecord[]): EndpointSummary[] {
+  const grouped = new Map<string, RequestRecord[]>();
 
-  for (const entry of entries) {
-    const existing = byEndpoint.get(entry.endpoint) ?? {
-      endpoint: entry.endpoint,
-      totalRequests: 0,
-      allowedRequests: 0,
-      blockedRequests: 0,
-      latestLimit: undefined,
-      latestRemaining: undefined,
-      latestReset: undefined,
-      burstCount: 0
-    };
-
-    existing.totalRequests += 1;
-
-    if (entry.decision === 'blocked') {
-      existing.blockedRequests += 1;
-    } else {
-      existing.allowedRequests += 1;
-    }
-
-    if (typeof entry.limit === 'number') {
-      existing.latestLimit = entry.limit;
-    }
-
-    if (typeof entry.remaining === 'number') {
-      existing.latestRemaining = entry.remaining;
-      if (entry.remaining <= 0 && entry.decision === 'allowed') {
-        existing.burstCount += 1;
-      }
-    }
-
-    if (typeof entry.reset === 'number') {
-      existing.latestReset = entry.reset;
-    }
-
-    byEndpoint.set(entry.endpoint, existing);
+  for (const record of records) {
+    const existing = grouped.get(record.endpoint) ?? [];
+    existing.push(record);
+    grouped.set(record.endpoint, existing);
   }
 
-  return Array.from(byEndpoint.values()).sort((left, right) =>
-    left.endpoint.localeCompare(right.endpoint)
+  return Array.from(grouped.entries()).map(([endpoint, endpointRecords]) =>
+    summarizeEndpoint(endpoint, endpointRecords)
   );
+}
+
+export function summarizeEndpoint(endpoint: string, records: RequestRecord[]): EndpointSummary {
+  const endpointRecords = records
+    .filter((record) => record.endpoint === endpoint)
+    .filter((record) => Number.isFinite(record.timestamp) && record.timestamp >= 0)
+    .sort((a, b) => a.timestamp - b.timestamp);
+
+  const totalRequests = endpointRecords.length;
+  const blockedRequests = endpointRecords.filter((record) => record.decision === 'blocked').length;
+  const allowedRequests = totalRequests - blockedRequests;
+  const blockRate = totalRequests === 0 ? 0 : blockedRequests / totalRequests;
+  const firstSeenAt = endpointRecords[0]?.timestamp;
+  const lastSeenAt = endpointRecords[endpointRecords.length - 1]?.timestamp;
+  const windowMs =
+    firstSeenAt === undefined || lastSeenAt === undefined
+      ? undefined
+      : Math.max(0, lastSeenAt - firstSeenAt);
+
+  return {
+    endpoint,
+    totalRequests,
+    allowedRequests,
+    blockedRequests,
+    blockRate,
+    burstPeak: calculateBurstPeak(endpointRecords),
+    firstSeenAt,
+    lastSeenAt,
+    windowMs
+  };
+}
+
+function calculateBurstPeak(records: RequestRecord[], bucketMs = 1000): number {
+  if (records.length === 0) {
+    return 0;
+  }
+
+  const counts = new Map<number, number>();
+
+  for (const record of records) {
+    if (!Number.isFinite(record.timestamp) || record.timestamp < 0) {
+      continue;
+    }
+
+    const bucket = Math.floor(record.timestamp / bucketMs) * bucketMs;
+    counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+  }
+
+  return Math.max(0, ...counts.values());
 }
