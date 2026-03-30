@@ -1,79 +1,42 @@
-import {
-  EndpointSummary,
-  summarizeByEndpoint,
-  summarizeEndpoint,
-  type EndpointInsight,
-  type SummaryInput
-} from './summary';
+import { summarizeEndpointRecords, summarizeRecorder } from './summary';
+import type { EndpointSummary, RecorderSnapshot } from './summary';
 
-export interface DebugEndpointInsight extends EndpointInsight {
-  endpoint: string;
+export interface DebugResponseOptions {
+  endpoint?: string;
+  includeRecords?: boolean;
 }
 
-export interface DebugInsights {
+export interface DebugResponse {
   generatedAt: string;
-  totals: {
-    endpoints: number;
-    requests: number;
-    allowed: number;
-    blocked: number;
-    blockRate: number;
-  };
-  endpoints: DebugEndpointInsight[];
+  endpoint?: string;
+  summary: EndpointSummary | ReturnType<typeof summarizeRecorder>;
+  records?: RecorderSnapshot['records'];
 }
 
-function toDebugEndpointInsight(endpoint: string, summary: EndpointSummary): DebugEndpointInsight {
-  return {
-    endpoint,
-    totalRequests: summary.totalRequests,
-    allowedRequests: summary.allowedRequests,
-    blockedRequests: summary.blockedRequests,
-    blockRate: summary.blockRate,
-    limitHits: summary.limitHits,
-    burstCount: summary.burstCount
-  };
-}
+export function createDebugResponse(
+  snapshot: RecorderSnapshot,
+  options: DebugResponseOptions = {}
+): DebugResponse {
+  const { endpoint, includeRecords = false } = options;
 
-export function createDebugInsights(records: SummaryInput[]): DebugInsights {
-  const grouped = summarizeByEndpoint(records);
-  const endpoints = Object.entries(grouped)
-    .map(([endpoint, summary]) => toDebugEndpointInsight(endpoint, summary))
-    .sort((left, right) => {
-      if (right.blockedRequests !== left.blockedRequests) {
-        return right.blockedRequests - left.blockedRequests;
-      }
+  if (endpoint) {
+    const records = snapshot.records.filter((record) => record.endpoint === endpoint);
 
-      return right.totalRequests - left.totalRequests;
-    });
-
-  const totals = endpoints.reduce(
-    (accumulator, endpoint) => {
-      accumulator.requests += endpoint.totalRequests;
-      accumulator.allowed += endpoint.allowedRequests;
-      accumulator.blocked += endpoint.blockedRequests;
-      return accumulator;
-    },
-    {
-      requests: 0,
-      allowed: 0,
-      blocked: 0
-    }
-  );
+    return {
+      generatedAt: new Date().toISOString(),
+      endpoint,
+      summary: summarizeEndpointRecords(endpoint, records),
+      ...(includeRecords ? { records } : {})
+    };
+  }
 
   return {
     generatedAt: new Date().toISOString(),
-    totals: {
-      endpoints: endpoints.length,
-      requests: totals.requests,
-      allowed: totals.allowed,
-      blocked: totals.blocked,
-      blockRate: totals.requests === 0 ? 0 : totals.blocked / totals.requests
-    },
-    endpoints
+    summary: summarizeRecorder(snapshot),
+    ...(includeRecords ? { records: snapshot.records } : {})
   };
 }
 
-export function createEndpointDebugInsight(endpoint: string, records: SummaryInput[]): DebugEndpointInsight {
-  const summary = summarizeEndpoint(records);
-  return toDebugEndpointInsight(endpoint, summary);
+export function formatDebugResponse(response: DebugResponse): string {
+  return JSON.stringify(response, null, 2);
 }
